@@ -36,7 +36,7 @@ class Vacancy(VacancyParser):
         return vacancy
 
     @classmethod
-    def create_vacancy_from_id(cls, id):
+    def create_vacancy_from_id(cls, id, extractor=None):
         path = f'https://hh.ru/vacancy/{id}'
         r = requests.get(path, headers={'User-Agent': 'Custom'})
         soup = BeautifulSoup(r.text, 'lxml')

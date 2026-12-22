@@ -3,9 +3,11 @@ import re
 from pprint import pprint
 
 import requests
+from http.cookiejar import MozillaCookieJar
 from bs4 import BeautifulSoup
 
 from Vacancy import Vacancy
+from agent import make_extractor
 
 
 def translate_key_skills_dict_to_list(key_skills_dict):
@@ -13,19 +15,28 @@ def translate_key_skills_dict_to_list(key_skills_dict):
     return [f'{skill[0]} - {skill[1]}' for skill in sorted_key_skills]
 
 
+def load_cookies_netscape(path: str) -> requests.cookies.RequestsCookieJar:
+    jar = MozillaCookieJar()
+    jar.load(path, ignore_discard=True, ignore_expires=True)
+    return requests.cookies.RequestsCookieJar(jar)
+
+
 class HHParser:
 
     def __init__(self, search, schedule):
         self.search_path = 'https://hh.ru/search/vacancy'
-        self.search_params = {'text': search, 'page': 1}
+        self.search_params = {'text': search, 'page': 0}
         if schedule:
-            self.search_params['schedule'] = schedule
-        self.pre_url_regex = re.compile(r'm.hh.ru/vacancy/(\d+)"},')
+            self.search_params['work_format'] = schedule
+        self.pre_url_regex = re.compile(r'/vacancy/(\d+)')
         self.vacancy_ids = set()
         self.vacancies = []
         self.key_skills = {}
         self.experience = {'не требуется': 0, '1–3 года': 0, '3–6 лет': 0, 'более 6 лет': 0}
         self.salaries = []
+        self.session = requests.Session()
+        self.session.cookies.update(load_cookies_netscape("cookies.txt"))
+        self.extractor = make_extractor()
 
     def _get_vacancy_ids(self):
         request = requests.get(self.search_path, headers={'User-Agent': 'Custom'}, params=self.search_params)
@@ -43,7 +54,12 @@ class HHParser:
         return ids
 
     def _get_first_50_vacancie_ids(self):
-        request = requests.get(self.search_path, headers={'User-Agent': 'Custom'}, params=self.search_params)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/133.0.0.0 Safari/537.36"
+        }
+        request = self.session.get(self.search_path, headers=headers, params=self.search_params)
         hh_response = request.text
         ids = set(self.pre_url_regex.findall(hh_response))
         return ids
@@ -52,15 +68,10 @@ class HHParser:
         # ids = self._get_vacancy_ids()
         ids = self._get_first_50_vacancie_ids()
         # ids = (99303379, 98771766, 99316937)
-        count = 0
         for vacancy_id in ids:
             if vacancy_id not in self.vacancy_ids:
-                print(vacancy_id)
-                vacancy = Vacancy.create_vacancy_from_id(vacancy_id)
+                vacancy = Vacancy.create_vacancy_from_id(vacancy_id, extractor=self.extractor)
                 self.add_vacancy(vacancy)
-                count += 1
-                if count % 100 == 0:
-                    print(f'Total amount of processed vacancies is {count}. Have patience, please.')
 
     def add_vacancy(self, vacancy):
         self.vacancies.append(vacancy)
@@ -143,8 +154,9 @@ class HHParser:
 
 
 if __name__ == '__main__':
-    hhparser = HHParser('Python', None)
+    hhparser = HHParser('Python', 'REMOTE')
     ids = hhparser._get_first_50_vacancie_ids()
     # map(Vacancy.save_vacancy_to_file, ids)
     for id in ids:
+        print(id)
         Vacancy.save_vacancy_to_file(id)
