@@ -1,8 +1,13 @@
+import logging
 import re
 
 
-# для валют переписать parse_salary на фабрику функций или вроде того
+logger = logging.getLogger(__name__)
+
 TAXES = 0.13
+MIN_DESCRIPTION_LENGTH = 50
+
+# Курсы к рублю. Для валют переписать parse_salary на фабрику функций или вроде того.
 COURSES = {
     'USD': 94.15,
     'KZT': 0.21,
@@ -10,8 +15,14 @@ COURSES = {
     '₽': 1,
     '$': 94.15,
     '€': 100.08,
-    '': 1
 }
+
+# Ключи без пустой строки; более длинные варианты идут первыми
+_CURRENCY_RE = re.compile(
+    '|'.join(re.escape(k) for k in sorted(COURSES, key=len, reverse=True))
+)
+# Число с разрядами, например "100 000" или "1000000"
+_NUMBER_RE = re.compile(r'\d+(?:\s\d{3})*')
 
 
 class VacancyParser:
@@ -32,21 +43,24 @@ class VacancyParser:
         span = salary_tag.find('span')
         if not span:
             return []
-        salary = ''.join(span.stripped_strings).replace('\xa0', '')
 
-        currency_template = r'(' + '|'.join(re.escape(k) for k in COURSES.keys()) + r')(.*)'
-        try:
-            currency, tax_flag = re.compile(currency_template).findall(salary)[0]
-        except IndexError:
+        text = ' '.join(span.stripped_strings)
+        text = text.replace('\xa0', ' ').replace('\u202f', ' ')
+
+        currency_match = _CURRENCY_RE.search(text)
+        if not currency_match:
             return []
+        currency = currency_match.group(0)
 
-        numbers = re.findall(r'(\d{3,7})', salary)
+        numbers = [int(n.replace(' ', '')) for n in _NUMBER_RE.findall(text)]
         if not numbers:
             return []
-        max_salary = max(map(int, numbers))
-        if 'до вычета' in tax_flag:
+        max_salary = max(numbers)
+
+        if 'до вычета' in text.lower():
             max_salary = round(max_salary * (1 - TAXES))
-        return [max_salary * COURSES[currency]]     # ← было int, стало list
+
+        return [round(max_salary * COURSES[currency])]
 
     @staticmethod
     def parse_experience(soup):
@@ -73,7 +87,7 @@ class VacancyParser:
     def _find_description_element(soup):
         return (
             soup.find(attrs={'data-qa': 'vacancy-branded'})         # branded
-            or soup.find(attrs={'data-qa': 'vacancy-description'})  # обычные (ваш случай)
+            or soup.find(attrs={'data-qa': 'vacancy-description'})  # обычные описания
             or soup.find('div', class_='vacancy-branded-user-content')
             or soup.find('div', class_='g-user-content')            # fallback
         )
@@ -98,8 +112,13 @@ class VacancyParser:
 
         text = element.get_text(separator='\n', strip=True)
 
-        if extractor is None or len(text) < 50:
+        if extractor is None or len(text) < MIN_DESCRIPTION_LENGTH:
             return {**empty, "text": text}
 
-        result = extractor.run_sync(text)
+        try:
+            result = extractor.run_sync(text)
+        except Exception:
+            logger.exception("Не удалось извлечь данные из описания вакансии")
+            return {**empty, "text": text}
+
         return {"text": text, **result.output.model_dump()}
