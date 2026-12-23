@@ -29,20 +29,27 @@ def _is_vacancy_page(soup: BeautifulSoup) -> bool:
     return soup.find('h1', attrs=TITLE_SELECTOR) is not None
 
 
-def _fetch_soup(id, max_attempts: int = 5, delay: float = 2.0) -> BeautifulSoup:
-    """Загружает страницу вакансии. Повторяет попытку при ошибке сети или неполной странице."""
+def _fetch_html(id, session: requests.Session | None = None,
+                max_attempts: int = 5, delay: float = 2.0) -> str:
+    """Возвращает исходный HTML страницы вакансии.
+
+    Если передана session, запрос идёт через неё (с её cookies и заголовками).
+    Повторяет попытку при ошибке сети или если страница не похожа на вакансию
+    (капча, страница входа и т. п.).
+    """
+    http = session if session is not None else requests
     url = f"{HH_VACANCY_URL}{id}"
     for attempt in range(1, max_attempts + 1):
         try:
-            r = requests.get(url, headers=HEADERS, timeout=15)
+            r = http.get(url, headers=HEADERS, timeout=15)
             r.raise_for_status()
         except requests.RequestException as e:
             logger.warning("Попытка %d/%d для вакансии %s: %s", attempt, max_attempts, id, e)
         else:
-            soup = BeautifulSoup(r.text, 'lxml')
-            if _is_vacancy_page(soup):
-                return soup
-            logger.warning("Попытка %d/%d для вакансии %s: нет заголовка вакансии",
+            html = r.text
+            if _is_vacancy_page(BeautifulSoup(html, 'lxml')):
+                return html
+            logger.warning("Попытка %d/%d для вакансии %s: страница не похожа на вакансию",
                            attempt, max_attempts, id)
         if attempt < max_attempts:
             time.sleep(delay)
@@ -97,9 +104,10 @@ class Vacancy:
         )
 
     @classmethod
-    def create_vacancy_from_id(cls, id, extractor=None) -> Vacancy:
-        soup = _fetch_soup(id)
-        return cls.from_soup(id, soup, extractor=extractor)
+    def create_vacancy_from_id(cls, id, extractor=None,
+                               session: requests.Session | None = None) -> Vacancy:
+        html = _fetch_html(id, session=session)
+        return cls.from_soup(id, BeautifulSoup(html, 'lxml'), extractor=extractor)
 
     @classmethod
     def from_html_file(cls, id, path: str | Path, extractor=None) -> Vacancy:
@@ -108,13 +116,18 @@ class Vacancy:
         return cls.from_soup(id, soup, extractor=extractor)
 
     @classmethod
-    def save_vacancy_to_file(cls, id, directory: str | Path = RAW_DIR) -> Path:
-        """Скачивает страницу вакансии и сохраняет её HTML в directory/{id}.html."""
-        soup = _fetch_soup(id)
+    def save_vacancy_to_file(cls, id, directory: str | Path = RAW_DIR,
+                             session: requests.Session | None = None) -> Path:
+        """Скачивает страницу вакансии и сохраняет исходный HTML в directory/{id}.html.
+
+        Файл записывается только если страница действительно является вакансией.
+        Иначе выбрасывается RuntimeError, и файл не создаётся.
+        """
+        html = _fetch_html(id, session=session)
         path = Path(directory) / f"{id}.html"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as f:
-            f.write(str(soup))
+            f.write(html)
         return path
 
 
