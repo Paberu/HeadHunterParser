@@ -24,6 +24,11 @@ def load_cookies_netscape(path: str) -> requests.cookies.RequestsCookieJar:
 class HHParser:
 
     def __init__(self, search, schedule):
+        self.headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/133.0.0.0 Safari/537.36"
+        }
         self.search_path = 'https://hh.ru/search/vacancy'
         self.search_params = {'text': search, 'page': 0}
         if schedule:
@@ -39,27 +44,21 @@ class HHParser:
         self.extractor = make_extractor()
 
     def _get_vacancy_ids(self):
-        request = requests.get(self.search_path, headers={'User-Agent': 'Custom'}, params=self.search_params)
+        request = requests.get(self.search_path, headers=self.headers, params=self.search_params)
         hh_response = request.text
         ids = set(self.pre_url_regex.findall(hh_response))
         soup = BeautifulSoup(hh_response, 'html.parser')
         pages = max(map(int, [page.find(string=re.compile(r'\d+')) for page in
                               soup.find_all('a', attrs={'data-qa': 'pager-page'})]))
-        # print(f'Total count of vacancies is about {pages*50}. ')
-        for page in range(2, pages + 1):
+        for page in range(1, pages + 1):
             # print(f'About {50 * (page-1)} vacancy ids found.')
             self.search_params['page'] = page
-            r = requests.get(self.search_path, headers={'User-Agent': 'Custom'}, params=self.search_params)
+            r = requests.get(self.search_path, headers=self.headers, params=self.search_params)
             ids.update(self.pre_url_regex.findall(r.text))
         return ids
 
     def _get_first_50_vacancie_ids(self):
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                          "AppleWebKit/537.36 (KHTML, like Gecko) "
-                          "Chrome/133.0.0.0 Safari/537.36"
-        }
-        request = self.session.get(self.search_path, headers=headers, params=self.search_params)
+        request = self.session.get(self.search_path, headers=self.headers, params=self.search_params)
         hh_response = request.text
         ids = set(self.pre_url_regex.findall(hh_response))
         return ids
